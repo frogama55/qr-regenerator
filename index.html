@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QRコード再生成ツール</title>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --fg:#1d2430; --muted:#667085; --accent:#2563eb; --line:#e3e6eb; --warn:#b45309; --err:#b91c1c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --card:#1a1f26; --fg:#e6e9ee; --muted:#9aa3af; --accent:#60a5fa; --line:#2a313b; --warn:#f59e0b; --err:#f87171; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; background:var(--bg); color:var(--fg); line-height:1.6; }
+  main { max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.35rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: .9rem; margin: 0 0 20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; margin-bottom:16px; }
+  h2 { font-size: 1rem; margin: 0 0 12px; }
+  #drop { border:2px dashed var(--line); border-radius:12px; padding:28px 12px; text-align:center; cursor:pointer; transition: border-color .15s, background .15s; }
+  #drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  #drop p { margin: 6px 0 0; color: var(--muted); font-size: .85rem; }
+  button, .btn { font: inherit; border:1px solid var(--line); background:var(--card); color:var(--fg); padding:9px 14px; border-radius:10px; cursor:pointer; }
+  button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color:#fff; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  #preview { max-width:100%; max-height:240px; display:none; margin:12px auto 0; border-radius:8px; }
+  #status { font-size:.9rem; margin-top:10px; min-height:1.4em; }
+  #status.err { color: var(--err); } #status.ok { color: var(--accent); }
+  textarea { width:100%; font: inherit; font-family: ui-monospace, Menlo, Consolas, monospace; font-size:.9rem; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--fg); resize: vertical; min-height: 70px; word-break: break-all; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  .warn { color: var(--warn); font-size:.85rem; margin-top:8px; display:none; white-space:pre-line; }
+  label { font-size:.9rem; }
+  select { font:inherit; padding:6px 8px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--fg); }
+  #out { text-align:center; }
+  #qrCanvas { width: 260px; max-width:100%; image-rendering: pixelated; background:#fff; border-radius:8px; margin-top:12px; }
+  footer { color: var(--muted); font-size:.8rem; text-align:center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>QRコード再生成ツール</h1>
+  <p class="sub">QRコードを撮った写真から中身を読み取り、きれいなQRコードを作り直します。画像はどこにも送信されず、端末内だけで処理されます。</p>
+
+  <section class="card">
+    <h2>1. 写真を選ぶ</h2>
+    <div id="drop" tabindex="0" role="button" aria-label="画像を選択">
+      <strong>タップして写真を選択 / 撮影</strong>
+      <p>ドラッグ&ドロップ、または Ctrl+V(⌘+V)で貼り付けもできます</p>
+    </div>
+    <input type="file" id="file" accept="image/*" hidden>
+    <img id="preview" alt="選択した画像">
+    <div id="status"></div>
+  </section>
+
+  <section class="card">
+    <h2>2. 読み取った内容(編集できます)</h2>
+    <textarea id="text" placeholder="ここに読み取り結果が入ります。直接URLを入力してもOKです。"></textarea>
+    <div class="warn" id="warn"></div>
+    <div class="row">
+      <button id="copyBtn">コピー</button>
+      <a id="openLink" class="btn" target="_blank" rel="noopener noreferrer" style="display:none">リンクを開く</a>
+    </div>
+  </section>
+
+  <section class="card" id="out">
+    <h2 style="text-align:left">3. 再生成したQRコード</h2>
+    <div class="row" style="justify-content:center">
+      <label>誤り訂正
+        <select id="ecl">
+          <option value="L">L(7%)</option>
+          <option value="M" selected>M(15%)</option>
+          <option value="Q">Q(25%)</option>
+          <option value="H">H(30%)</option>
+        </select>
+      </label>
+      <label>サイズ
+        <select id="size">
+          <option value="512">512px</option>
+          <option value="1024" selected>1024px</option>
+          <option value="2048">2048px</option>
+        </select>
+      </label>
+    </div>
+    <canvas id="qrCanvas" width="1" height="1"></canvas>
+    <div class="row" style="justify-content:center">
+      <button id="dlBtn" class="primary" disabled>PNGで保存</button>
+    </div>
+  </section>
+
+  <footer>読み取り: jsQR / 生成: qrcode-generator</footer>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const drop = $('drop'), fileInput = $('file'), preview = $('preview'), statusEl = $('status');
+  const textEl = $('text'), warnEl = $('warn'), openLink = $('openLink');
+  const canvas = $('qrCanvas'), dlBtn = $('dlBtn');
+
+  function setStatus(msg, cls) { statusEl.textContent = msg; statusEl.className = cls || ''; }
+
+  // ---------- 入力 ----------
+  drop.addEventListener('click', () => fileInput.click());
+  drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } });
+  fileInput.addEventListener('change', () => { if (fileInput.files[0]) handleFile(fileInput.files[0]); fileInput.value = ''; });
+  ['dragenter','dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave','drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) handleFile(f); });
+  window.addEventListener('paste', e => {
+    const item = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'));
+    if (item) { e.preventDefault(); handleFile(item.getAsFile()); }
+  });
+
+  function loadImage(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => resolve({ img, url });
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('画像を読み込めませんでした(HEIC形式などはブラウザによって非対応です)')); };
+      img.src = url;
+    });
+  }
+
+  async function handleFile(file) {
+    if (!file.type.startsWith('image/') && !/\.(heic|heif)$/i.test(file.name)) { setStatus('画像ファイルを選んでください。', 'err'); return; }
+    setStatus('読み取り中…');
+    try {
+      const { img, url } = await loadImage(file);
+      if (preview.src.startsWith('blob:')) URL.revokeObjectURL(preview.src);
+      preview.src = url; preview.style.display = 'block';
+      const result = await decode(img);
+      if (result == null) {
+        setStatus('QRコードが見つかりませんでした。QRコードが大きく、ピントが合った写真で再度お試しください。', 'err');
+        return;
+      }
+      textEl.value = result;
+      setStatus('読み取りに成功しました。', 'ok');
+      update();
+    } catch (err) {
+      setStatus(err.message, 'err');
+    }
+  }
+
+  // ---------- 読み取り ----------
+  async function decode(img) {
+    // 1) ブラウザ標準の BarcodeDetector(Chrome / Android など)
+    if ('BarcodeDetector' in window) {
+      try {
+        const formats = await BarcodeDetector.getSupportedFormats();
+        if (formats.includes('qr_code')) {
+          const codes = await new BarcodeDetector({ formats: ['qr_code'] }).detect(img);
+          if (codes.length) return codes[0].rawValue;
+        }
+      } catch (_) { /* jsQR にフォールバック */ }
+    }
+    // 2) jsQR:写真は解像度が高すぎても低すぎても失敗しやすいので、複数サイズで試す
+    const w0 = img.naturalWidth, h0 = img.naturalHeight, longest = Math.max(w0, h0);
+    const targets = [1000, 1600, 700, 2400, 500].filter(t => t <= longest * 1.01);
+    if (!targets.length) targets.push(longest);
+    // 全体 → 中央部分の切り抜き(QRが写真の中で小さい場合に効く)の順で試す
+    const crops = [1, 0.6, 0.4];
+    const c = document.createElement('canvas');
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    for (const crop of crops) {
+      const sw = w0 * crop, sh = h0 * crop, sx = (w0 - sw) / 2, sy = (h0 - sh) / 2;
+      const srcLongest = Math.max(sw, sh);
+      for (const t of targets) {
+        if (crop < 1 && t > srcLongest * 1.5) continue;
+        const s = t / srcLongest;
+        c.width = Math.max(1, Math.round(sw * s)); c.height = Math.max(1, Math.round(sh * s));
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+        const data = ctx.getImageData(0, 0, c.width, c.height);
+        const code = jsQR(data.data, c.width, c.height, { inversionAttempts: 'attemptBoth' });
+        if (code && code.data) return code.data;
+        await new Promise(r => setTimeout(r)); // UI を固めない
+      }
+    }
+    return null;
+  }
+
+  // ---------- 生成 ----------
+  qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
+
+  function render(text) {
+    const qr = qrcode(0, $('ecl').value);
+    qr.addData(text, 'Byte');
+    qr.make();
+    const n = qr.getModuleCount(), quiet = 4, total = n + quiet * 2;
+    const scale = Math.max(1, Math.floor(parseInt($('size').value, 10) / total));
+    canvas.width = canvas.height = total * scale;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#000';
+    for (let r = 0; r < n; r++) for (let col = 0; col < n; col++)
+      if (qr.isDark(r, col)) ctx.fillRect((col + quiet) * scale, (r + quiet) * scale, scale, scale);
+  }
+
+  function update() {
+    const text = textEl.value;
+    warnEl.textContent = '';
+    warnEl.style.display = 'none';
+    openLink.style.display = 'none';
+    if (!text) { canvas.width = canvas.height = 1; dlBtn.disabled = true; return; }
+    let isWeb = false;
+    try {
+      const u = new URL(text.trim());
+      isWeb = u.protocol === 'http:' || u.protocol === 'https:';
+      if (isWeb) {
+        openLink.href = u.href; openLink.style.display = '';
+        if (u.protocol === 'http:') showWarn('http:// のURLです(暗号化されていません)。');
+        if (/xn--/.test(u.hostname)) showWarn('ドメインに国際化ドメイン(xn--)が含まれます。見た目が似た偽サイトでないか確認してください。');
+      }
+    } catch (_) {}
+    if (!isWeb) showWarn('URLではないテキストとして扱います。');
+    try {
+      render(text);
+      dlBtn.disabled = false;
+    } catch (e) {
+      canvas.width = canvas.height = 1; dlBtn.disabled = true;
+      showWarn('データが長すぎてQRコードにできません。誤り訂正レベルを下げてください。');
+    }
+  }
+  function showWarn(msg) {
+    warnEl.textContent = warnEl.textContent ? warnEl.textContent + '\n' + msg : msg;
+    warnEl.style.display = 'block';
+  }
+
+  textEl.addEventListener('input', update);
+  $('ecl').addEventListener('change', update);
+  $('size').addEventListener('change', update);
+
+  $('copyBtn').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(textEl.value); $('copyBtn').textContent = 'コピーしました'; }
+    catch (_) { textEl.select(); document.execCommand('copy'); $('copyBtn').textContent = 'コピーしました'; }
+    setTimeout(() => $('copyBtn').textContent = 'コピー', 1500);
+  });
+
+  dlBtn.addEventListener('click', () => {
+    canvas.toBlob(blob => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'qrcode.png';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }, 'image/png');
+  });
+})();
+</script>
+</body>
+</html>
