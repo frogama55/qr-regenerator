@@ -33,7 +33,9 @@
   label { font-size:.9rem; }
   select { font:inherit; padding:6px 8px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--fg); }
   #out { text-align:center; }
-  #qrCanvas { width: 260px; max-width:100%; image-rendering: pixelated; background:#fff; border-radius:8px; margin-top:12px; }
+  #qrImg { width: 260px; max-width:100%; image-rendering: pixelated; background:#fff; border-radius:8px; margin-top:12px; display:none; margin-left:auto; margin-right:auto;
+    -webkit-touch-callout: default; -webkit-user-select: auto; user-select: auto; }
+  .hint { color: var(--muted); font-size:.8rem; margin: 6px 0 0; display:none; }
   footer { color: var(--muted); font-size:.8rem; text-align:center; }
 </style>
 </head>
@@ -82,7 +84,8 @@
         </select>
       </label>
     </div>
-    <canvas id="qrCanvas" width="1" height="1"></canvas>
+    <img id="qrImg" alt="再生成したQRコード">
+    <p class="hint" id="hint">画像を長押しすると「写真に保存」できます</p>
     <div class="row" style="justify-content:center">
       <button id="dlBtn" class="primary" disabled>PNGで保存</button>
     </div>
@@ -96,7 +99,10 @@
   const $ = id => document.getElementById(id);
   const drop = $('drop'), fileInput = $('file'), preview = $('preview'), statusEl = $('status');
   const textEl = $('text'), warnEl = $('warn'), openLink = $('openLink');
-  const canvas = $('qrCanvas'), dlBtn = $('dlBtn');
+  const canvas = document.createElement('canvas'), qrImg = $('qrImg'), hint = $('hint'), dlBtn = $('dlBtn');
+  // タッチ端末(iPhone等)では共有シート経由で「画像を保存」できるようにする
+  const isTouch = matchMedia('(pointer: coarse)').matches;
+  if (isTouch) dlBtn.textContent = '保存 / 共有';
 
   function setStatus(msg, cls) { statusEl.textContent = msg; statusEl.className = cls || ''; }
 
@@ -194,6 +200,14 @@
     ctx.fillStyle = '#000';
     for (let r = 0; r < n; r++) for (let col = 0; col < n; col++)
       if (qr.isDark(r, col)) ctx.fillRect((col + quiet) * scale, (r + quiet) * scale, scale, scale);
+    // canvas は長押し保存できないので <img> に描き出す
+    qrImg.src = canvas.toDataURL('image/png');
+    qrImg.style.display = 'block';
+    hint.style.display = isTouch ? 'block' : 'none';
+  }
+  function clearQR() {
+    qrImg.removeAttribute('src'); qrImg.style.display = 'none'; hint.style.display = 'none';
+    dlBtn.disabled = true;
   }
 
   function update() {
@@ -201,7 +215,7 @@
     warnEl.textContent = '';
     warnEl.style.display = 'none';
     openLink.style.display = 'none';
-    if (!text) { canvas.width = canvas.height = 1; dlBtn.disabled = true; return; }
+    if (!text) { clearQR(); return; }
     let isWeb = false;
     try {
       const u = new URL(text.trim());
@@ -217,7 +231,7 @@
       render(text);
       dlBtn.disabled = false;
     } catch (e) {
-      canvas.width = canvas.height = 1; dlBtn.disabled = true;
+      clearQR();
       showWarn('データが長すぎてQRコードにできません。誤り訂正レベルを下げてください。');
     }
   }
@@ -237,7 +251,14 @@
   });
 
   dlBtn.addEventListener('click', () => {
-    canvas.toBlob(blob => {
+    canvas.toBlob(async blob => {
+      if (isTouch && navigator.canShare) {
+        const file = new File([blob], 'qrcode.png', { type: 'image/png' });
+        if (navigator.canShare({ files: [file] })) {
+          try { await navigator.share({ files: [file] }); return; }
+          catch (e) { if (e.name === 'AbortError') return; /* 失敗時は通常ダウンロードへ */ }
+        }
+      }
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = 'qrcode.png';
